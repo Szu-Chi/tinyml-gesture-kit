@@ -24,15 +24,16 @@
 - **工具包（本 repo）**：從 UART 讀這些文字行，負責檢查格式、錄資料、訓練、即時展示。兩邊之間唯一的介面就是 UART 的三種文字行。
 - **模型的路徑**（圖中虛線）：訓練 notebook 產生 int8 模型（`.tflite`），用 STM32CubeMX 的 X-CUBE-AI 轉成 C 程式與權重陣列，編進韌體。
 
-| 路徑 | 用途 | 什麼時候用 |
-|---|---|---|
-| [`PROTOCOL.md`](PROTOCOL.md) | 完整的通訊協定、訓練↔韌體契約、部署要點、檢查清單 | 寫韌體之前 |
-| `tools/check_stream.py` | 檢查韌體的 UART 輸出是否符合協定 | 每次改完韌體 |
-| `tools/mpu6050_collect.py` | 資料採集介面：每次錄 2 秒，存成 CSV | 錄資料 |
-| `notebooks/train_gesture_4class.ipynb` | 訓練 1D CNN、int8 量化（PTQ）、5-fold 評估；說明見 [`docs/TRAINING.md`](docs/TRAINING.md) | 錄完資料 |
-| `tools/mpu6050_live.py` | 即時辨識儀表板：顯示板子送出的推論結果與事件 | 模型部署之後 |
-| `tools/mpu6050_viewer.py` | 3D 姿態顯示（選用）：確認感測器的軸向 | 驅動寫好之後 |
-| `examples/` | 每一類一個 CSV 範例（格式參考，不會被訓練讀到） | — |
+| 檔案 | 用途 |
+|---|---|
+| [`PROTOCOL.md`](PROTOCOL.md) | 通訊協定與契約（寫韌體之前先讀） |
+| `tools/check_stream.py` | 檢查韌體的 UART 輸出（每次改完韌體都跑一次） |
+| `tools/mpu6050_collect.py` | 資料採集介面：每次錄 2 秒，存成 CSV |
+| `notebooks/train_gesture_4class.ipynb` | 訓練 1D CNN、int8 量化、5-fold 評估 |
+| [`docs/TRAINING.md`](docs/TRAINING.md) | 訓練 notebook 每一步的說明 |
+| `tools/mpu6050_live.py` | 即時辨識儀表板（模型部署之後） |
+| `tools/mpu6050_viewer.py` | 3D 姿態顯示（選用）：確認感測器的軸向 |
+| `examples/` | 每一類一個 CSV 範例（格式參考，不會被訓練讀到） |
 
 `tools/`、`notebooks/`、`dataset/`、`models/`、`results/` 必須放在同一層：程式用自己所在的位置找這些資料夾，與終端機目前所在的資料夾無關。`dataset/`、`models/`、`results/` 第一次使用時會自動建立。
 
@@ -85,11 +86,29 @@ python tools/mpu6050_live.py --sim
 
 韌體透過 ST-LINK 的虛擬序列埠（Nucleo 板上的 USB）送出 ASCII 文字：**115200 bps、8N1**，一行一筆，行尾 `\r\n`，**只用整數**（newlib-nano 的 `printf` 預設不支援 `%f`）。工具只認下面三種行，其他行（開機訊息、除錯訊息）都會被略過。
 
-| 行 | 格式 | 多久一行 | 內容 |
-|---|---|---|---|
-| 感測資料行 | `A[mg] ax ay az \| G[0.1dps] gx gy gz` | 每 10 ms（100 Hz） | 加速度（mg）、角速度（0.1 °/s），整數 |
-| 推論行 | `AI p0 p1 p2 p3 pred=<name> t_us=<n>` | 每 25 筆感測資料（4 Hz） | 四類機率（%，順序 none、circle、cross、check）、預測、推論時間（µs） |
-| 事件行 | `EVT <name>` | 手勢被確認時 | `circle`、`cross` 或 `check` |
+**① 感測資料行**：每 10 ms 一行（100 Hz）
+
+```
+A[mg] <ax> <ay> <az> | G[0.1dps] <gx> <gy> <gz>
+```
+
+加速度的單位是 mg（1 g = 1000 mg）、角速度是 0.1 °/s，都是整數；順序固定先加速度 x、y、z，再角速度 x、y、z。
+
+**② 推論行**：每 25 筆感測資料一行（4 Hz）
+
+```
+AI <p0> <p1> <p2> <p3> pred=<name> t_us=<n>
+```
+
+`p0`～`p3` 是四類的機率（百分比整數），順序固定 none、circle、cross、check；`pred` 是機率最大的類別；`t_us` 是這一次推論花的時間（µs）。
+
+**③ 事件行**：手勢被確認時才輸出
+
+```
+EVT <name>
+```
+
+`<name>` 只能是 `circle`、`cross` 或 `check`；none 不發事件。
 
 UART 上的輸出長這樣（節錄，數字只是例子）：
 
@@ -152,11 +171,9 @@ A[mg]     97    -60    930 | G[0.1dps]    341   -230     58
 
 共通選項：
 
-| 選項 | 說明 |
-|---|---|
-| `-p COM5`（Windows）、`-p /dev/tty.usbmodem1103`（macOS） | 指定序列埠。不加時會列出所有序列埠，ST-LINK 標為預設，直接按 Enter |
-| `--sim` | 不接板子，用合成資料 |
-| `--theme light` | 淺色配色（投影時看不清楚可改用） |
+- `-p <序列埠>`：指定序列埠，例如 Windows 的 `COM5`、macOS 的 `/dev/tty.usbmodem1103`。不加時會列出所有序列埠，ST-LINK 標為預設，直接按 Enter。
+- `--sim`：不接板子，用合成資料。
+- `--theme light`：淺色配色（投影時看不清楚可改用）。
 
 **序列埠同一時間只能被一個程式開啟。** 開工具之前，先關掉 STM32CubeIDE 的 serial console、其他終端機程式，以及其他工具。
 
@@ -221,11 +238,11 @@ python tools/mpu6050_collect.py
 
 ### train_gesture_4class.ipynb：訓練與量化
 
-| 執行方式 | 步驟 |
-|---|---|
-| VS Code（建議） | 安裝 Python 與 Jupyter 擴充套件 → 開啟 `notebooks/train_gesture_4class.ipynb` → 右上角 **Select Kernel** 選 `.venv` → **Run All** |
-| Jupyter | `python -m pip install notebook` → `jupyter notebook` → 開啟 `notebooks/train_gesture_4class.ipynb` → **Run All Cells** |
-| 命令列 | `python notebooks/train_gesture_4class.py`（同樣的程式；圖只存檔） |
+三種執行方式，擇一：
+
+- **VS Code（建議）**：安裝 Python 與 Jupyter 擴充套件 → 開啟 `notebooks/train_gesture_4class.ipynb` → 右上角 **Select Kernel** 選 `.venv` → **Run All**。
+- **Jupyter**：`python -m pip install notebook` → `jupyter notebook` → 開啟 `notebooks/train_gesture_4class.ipynb` → **Run All Cells**。
+- **命令列**：`python notebooks/train_gesture_4class.py`（同樣的程式；圖只存檔，不顯示）。
 
 notebook 分 7 步，每一步前面都有說明：讀取資料 → 正規化 → 模型 → 5-fold 交叉驗證 → 最終模型 → 契約檢查。產生的檔案：
 
@@ -249,13 +266,11 @@ python tools/mpu6050_live.py
 <p align="center"><img src="docs/images/live.png" width="760" alt="即時辨識儀表板：左邊是感測波形與模型的 2 秒視窗，右邊是預測、四類機率與事件紀錄"></p>
 <p align="center"><sub>即時辨識儀表板（畫面為 <code>--sim</code> 模式的合成資料）</sub></p>
 
-| 區塊 | 內容 |
-|---|---|
-| 左：感測波形 | 最近 5 秒的加速度與角速度；藍色陰影是模型這一次看的 2 秒視窗 |
-| 右上：預測 | 目前視窗的預測與信心；過 75% 閾值才顯示手勢名稱。收到事件行時卡片會亮起並停留 1.4 秒 |
-| 右中：機率 | 四類的機率；虛線是 75% 閾值 |
-| 右下：事件 | 收到的事件，最新的在最上面 |
-| 底部狀態列 | 板上推論時間、已推論的視窗數、資料速率（應約 100 Hz） |
+- **左：感測波形**：最近 5 秒的加速度與角速度；藍色陰影是模型這一次看的 2 秒視窗。
+- **右上：預測**：目前視窗的預測與信心；過 75% 閾值才顯示手勢名稱。收到事件行時卡片會亮起並停留 1.4 秒。
+- **右中：機率**：四類的機率；虛線是 75% 閾值。
+- **右下：事件**：收到的事件，最新的在最上面。
+- **底部狀態列**：板上推論時間、已推論的視窗數、資料速率（應約 100 Hz）。
 
 儀表板只顯示板子送來的結果，不在 PC 上推論。閾值線的位置由 `tools/mpu6050_live.py` 的 `CONF_THRESHOLD = 75` 決定，應與韌體一致。
 
@@ -276,11 +291,11 @@ python tools/mpu6050_viewer.py
 
 | 症狀 | 原因與處理 |
 |---|---|
-| `could not open port`、`Resource busy`、`PermissionError` | 序列埠被其他程式佔用：關掉 STM32CubeIDE 的 console、其他終端機程式或另一個工具 |
+| 序列埠打不開（could not open port、Resource busy、PermissionError） | 序列埠被其他程式佔用：關掉 STM32CubeIDE 的 console、其他終端機程式或另一個工具 |
 | 狀態燈是黃色的 NO DATA、波形不動 | 選錯序列埠、板子沒在執行（按 reset）、鮑率不是 115200，或格式不符（用 `check_stream.py` 檢查） |
-| `pip install` 找不到 tensorflow 2.16.2 | Python 版本不是 3.12：用 `python --version` 確認 |
+| pip install 找不到 tensorflow 2.16.2 | Python 版本不是 3.12：用 `python --version` 確認 |
 | Windows 安裝 tensorflow 出現路徑太長的錯誤 | 把工具包放在較短的路徑（例如 `C:\tinyml\`），或開啟 Windows 的長路徑支援 |
-| 波形有動，但沒有機率、`windows classified 0` | 韌體沒有輸出推論行：檢查模型初始化的開機訊息 |
+| 波形有動，但沒有機率（windows classified 0） | 韌體沒有輸出推論行：檢查模型初始化的開機訊息 |
 | 機率永遠貼在同一類 | 正規化或量化參數不一致（PROTOCOL.md 第 5 節第 6、9 條） |
 | 認得到但名稱錯 | 類別順序不一致（第 5 節第 7 條） |
 | 靜置時一直觸發 | none 不是第 0 類，或 none 的資料不夠多樣 |
